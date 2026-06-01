@@ -640,6 +640,14 @@ export function TimelineView({
       if (children) children.push(project)
       else map.set(project.parent_id, [project])
     }
+    for (const children of map.values()) {
+      children.sort((a, b) => {
+        if (!a.start_date && !b.start_date) return 0
+        if (!a.start_date) return 1
+        if (!b.start_date) return -1
+        return a.start_date.localeCompare(b.start_date)
+      })
+    }
     return map
   }, [projects])
 
