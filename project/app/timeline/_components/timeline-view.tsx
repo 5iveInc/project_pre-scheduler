@@ -456,6 +456,20 @@ function BarHoverCardContent({ project, offDaySet, parentName }: { project: Proj
         <span className="font-semibold">担当者：</span>
         <span>{assigneeDisplay}</span>
       </div>
+      {(project.start_date || project.end_date) && (
+        <div>
+          <span className="font-semibold">期間：</span>
+          <span>
+            {project.start_date
+              ? `${parseInt(project.start_date.slice(5, 7))}/${parseInt(project.start_date.slice(8, 10))}`
+              : "?"}
+            {" ~ "}
+            {project.end_date
+              ? `${parseInt(project.end_date.slice(5, 7))}/${parseInt(project.end_date.slice(8, 10))}`
+              : "?"}
+          </span>
+        </div>
+      )}
       {totalBusinessDays !== null && (
         <div>
           <span className="font-semibold">営業日（残/計）：</span>
@@ -845,7 +859,19 @@ export function TimelineView({
     })
   }
 
-  const [editProject, setEditProject] = useState<Project | null>(null)
+  const [editStack, setEditStack] = useState<Project[]>([])
+  function openEdit(project: Project) {
+    const stack: Project[] = []
+    let cur: Project | undefined = project
+    while (cur) {
+      stack.unshift(cur)
+      if (cur.parent_id === null) break
+      cur = projectsById.get(cur.parent_id)
+    }
+    setEditStack(stack)
+  }
+  function closeEditModal() { setEditStack([]) }
+  function goBackEdit() { setEditStack((prev) => prev.length <= 1 ? [] : prev.slice(0, -1)) }
   const [deleteConfirmTask, setDeleteConfirmTask] = useState<Project | null>(null)
   const [barHoverCard, setBarHoverCard] = useState<{ project: Project; x: number; y: number; offDaySet: Set<string>; parentName?: string } | null>(null)
   const [addOpen, setAddOpen] = useState(false)
@@ -1383,7 +1409,7 @@ export function TimelineView({
                       type="button"
                       style={{ height: ROW_HEIGHT }}
                       className="w-full border-b flex items-center gap-2 px-3 text-left hover:bg-muted/50 transition-colors cursor-pointer"
-                      onClick={() => p.has_children ? toggleExpand(p.id) : setEditProject(p)}
+                      onClick={() => p.has_children ? toggleExpand(p.id) : openEdit(p)}
                       title={p.has_children ? `${p.name}（クリックでフェーズを展開）` : `${p.name}（クリックで編集）`}
                     >
                       {p.has_children && (
@@ -1403,7 +1429,7 @@ export function TimelineView({
                           type="button"
                           style={{ height: ROW_HEIGHT }}
                           className="w-full border-b flex items-center gap-1.5 pl-7 pr-3 bg-muted/20 text-left hover:bg-muted/40 transition-colors cursor-pointer"
-                          onClick={() => phase.has_children ? togglePhaseExpand(phase.id) : setEditProject(phase)}
+                          onClick={() => phase.has_children ? togglePhaseExpand(phase.id) : openEdit(phase)}
                           title={phase.has_children ? `${phase.name}（クリックでワークを展開）` : `${phase.name}（クリックで編集）`}
                         >
                           {phase.has_children && (
@@ -1472,7 +1498,7 @@ export function TimelineView({
                                 <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", c, e, monthViewScrollRef.current) }} />
                               </ContextMenuTrigger>
                               <ContextMenuContent>
-                                <ContextMenuItem onClick={() => setEditProject(c)}>編集する</ContextMenuItem>
+                                <ContextMenuItem onClick={() => openEdit(c)}>編集する</ContextMenuItem>
                                 <ContextMenuItem variant="destructive" onClick={() => setDeleteConfirmTask(c)}>フェーズを削除</ContextMenuItem>
                               </ContextMenuContent>
                             </ContextMenu>
@@ -1526,7 +1552,7 @@ export function TimelineView({
                               <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", p, e, monthViewScrollRef.current) }} />
                             </ContextMenuTrigger>
                             <ContextMenuContent>
-                              <ContextMenuItem onClick={() => setEditProject(p)}>編集する</ContextMenuItem>
+                              <ContextMenuItem onClick={() => openEdit(p)}>編集する</ContextMenuItem>
                               {p.parent_id === null && <ContextMenuItem onClick={() => {
                                 const dates = calcQuickChildDates(p, childrenByParentId.get(p.id) ?? [])
                                 if (!dates) return
@@ -1582,7 +1608,7 @@ export function TimelineView({
                                   <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", phase, e, monthViewScrollRef.current) }} />
                                 </ContextMenuTrigger>
                                 <ContextMenuContent>
-                                  <ContextMenuItem onClick={() => setEditProject(phase)}>編集する</ContextMenuItem>
+                                  <ContextMenuItem onClick={() => openEdit(phase)}>編集する</ContextMenuItem>
                                   <ContextMenuItem onClick={() => addWorkDirectly(phase)}>ワークを追加</ContextMenuItem>
                                   <ContextMenuItem variant="destructive" onClick={() => setDeleteConfirmTask(phase)}>フェーズを削除</ContextMenuItem>
                                 </ContextMenuContent>
@@ -1619,7 +1645,7 @@ export function TimelineView({
                                       <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", work, e, monthViewScrollRef.current) }} />
                                     </ContextMenuTrigger>
                                     <ContextMenuContent>
-                                      <ContextMenuItem onClick={() => setEditProject(work)}>編集する</ContextMenuItem>
+                                      <ContextMenuItem onClick={() => openEdit(work)}>編集する</ContextMenuItem>
                                       <ContextMenuItem variant="destructive" onClick={() => setDeleteConfirmTask(work)}>ワークを削除</ContextMenuItem>
                                     </ContextMenuContent>
                                   </ContextMenu>
@@ -1746,7 +1772,7 @@ export function TimelineView({
                       type="button"
                       style={{ height: ROW_HEIGHT }}
                       className={`w-full border-b ${!isExpanded ? "border-black" : ""} flex items-center gap-2 px-3 text-left hover:bg-muted/50 transition-colors cursor-pointer`}
-                      onClick={() => p.has_children ? toggleExpand(p.id) : setEditProject(p)}
+                      onClick={() => p.has_children ? toggleExpand(p.id) : openEdit(p)}
                       title={p.has_children ? `${p.name}（クリックでフェーズを展開）` : `${p.name}（クリックで編集）`}
                     >
                       {p.has_children && (
@@ -1768,7 +1794,7 @@ export function TimelineView({
                           type="button"
                           style={{ height: ROW_HEIGHT }}
                           className={`w-full border-b ${isLastPhase && !hasWorkRows ? "border-black" : ""} flex items-center gap-1.5 pl-7 pr-3 bg-muted/20 text-left hover:bg-muted/40 transition-colors cursor-pointer`}
-                          onClick={() => phase.has_children ? togglePhaseExpand(phase.id) : setEditProject(phase)}
+                          onClick={() => phase.has_children ? togglePhaseExpand(phase.id) : openEdit(phase)}
                           title={phase.has_children ? `${phase.name}（クリックでワークを展開）` : `${phase.name}（クリックで編集）`}
                         >
                           {phase.has_children && (
@@ -1850,7 +1876,7 @@ export function TimelineView({
                                 <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", c, e, scrollRef.current) }} />
                               </ContextMenuTrigger>
                               <ContextMenuContent>
-                                <ContextMenuItem onClick={() => setEditProject(c)}>編集する</ContextMenuItem>
+                                <ContextMenuItem onClick={() => openEdit(c)}>編集する</ContextMenuItem>
                                 <ContextMenuItem variant="destructive" onClick={() => setDeleteConfirmTask(c)}>フェーズを削除</ContextMenuItem>
                               </ContextMenuContent>
                             </ContextMenu>
@@ -1923,7 +1949,7 @@ export function TimelineView({
                               <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", p, e, scrollRef.current) }} />
                             </ContextMenuTrigger>
                             <ContextMenuContent>
-                              <ContextMenuItem onClick={() => setEditProject(p)}>編集する</ContextMenuItem>
+                              <ContextMenuItem onClick={() => openEdit(p)}>編集する</ContextMenuItem>
                               {p.parent_id === null && <ContextMenuItem onClick={() => {
                                 const dates = calcQuickChildDates(p, childrenByParentId.get(p.id) ?? [])
                                 if (!dates) return
@@ -1994,7 +2020,7 @@ export function TimelineView({
                                   <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", phase, e, scrollRef.current) }} />
                                 </ContextMenuTrigger>
                                 <ContextMenuContent>
-                                  <ContextMenuItem onClick={() => setEditProject(phase)}>編集する</ContextMenuItem>
+                                  <ContextMenuItem onClick={() => openEdit(phase)}>編集する</ContextMenuItem>
                                   <ContextMenuItem onClick={() => addWorkDirectly(phase)}>ワークを追加</ContextMenuItem>
                                   <ContextMenuItem variant="destructive" onClick={() => setDeleteConfirmTask(phase)}>フェーズを削除</ContextMenuItem>
                                 </ContextMenuContent>
@@ -2040,7 +2066,7 @@ export function TimelineView({
                                       <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", work, e, scrollRef.current) }} />
                                     </ContextMenuTrigger>
                                     <ContextMenuContent>
-                                      <ContextMenuItem onClick={() => setEditProject(work)}>編集する</ContextMenuItem>
+                                      <ContextMenuItem onClick={() => openEdit(work)}>編集する</ContextMenuItem>
                                       <ContextMenuItem variant="destructive" onClick={() => setDeleteConfirmTask(work)}>ワークを削除</ContextMenuItem>
                                     </ContextMenuContent>
                                   </ContextMenu>
@@ -2343,7 +2369,7 @@ export function TimelineView({
                                       <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", p, e, monthViewScrollRef.current) }} />
                                     </ContextMenuTrigger>
                                     <ContextMenuContent>
-                                      <ContextMenuItem onClick={() => setEditProject(p)}>編集する</ContextMenuItem>
+                                      <ContextMenuItem onClick={() => openEdit(p)}>編集する</ContextMenuItem>
                                       {p.parent_id === null && <ContextMenuItem onClick={() => {
                                         const dates = calcQuickChildDates(p, childrenByParentId.get(p.id) ?? [])
                                         if (!dates) return
@@ -2637,7 +2663,7 @@ export function TimelineView({
                                       />
                                     </ContextMenuTrigger>
                                     <ContextMenuContent>
-                                      <ContextMenuItem onClick={() => setEditProject(p)}>編集する</ContextMenuItem>
+                                      <ContextMenuItem onClick={() => openEdit(p)}>編集する</ContextMenuItem>
                                       {p.parent_id === null && <ContextMenuItem onClick={() => {
                                         const dates = calcQuickChildDates(p, childrenByParentId.get(p.id) ?? [])
                                         if (!dates) return
@@ -2690,24 +2716,47 @@ export function TimelineView({
       })()}
 
       {/* 編集モーダル */}
-      {editProject !== null && editProject.parent_id !== null ? (
-        <ChildTaskModal
-          parentProject={projectsById.get(editProject.parent_id)!}
-          childTask={editProject}
-          users={users}
-          taskLabel={projectsById.get(editProject.parent_id)?.parent_id !== null ? "ワーク" : "フェーズ"}
-          open={true}
-          onOpenChange={(open) => !open && setEditProject(null)}
-        />
-      ) : (
-        <ProjectEditModal
-          project={editProject}
-          users={users}
-          allProjects={projects}
-          open={editProject !== null}
-          onOpenChange={(open) => !open && setEditProject(null)}
-        />
-      )}
+      {editStack.length > 0 && (() => {
+        const current = editStack[editStack.length - 1]
+        const hasBack = editStack.length > 1
+
+        if (current.parent_id === null) {
+          return (
+            <ProjectEditModal
+              key={current.id}
+              project={current}
+              users={users}
+              allProjects={projects}
+              open={true}
+              onOpenChange={(o) => { if (!o) closeEditModal() }}
+            />
+          )
+        }
+
+        const parent = projectsById.get(current.parent_id)
+        if (!parent) {
+          closeEditModal()
+          return null
+        }
+        const taskLabel = parent.parent_id !== null ? "ワーク" : "フェーズ"
+        const backLabel = hasBack
+          ? (taskLabel === "ワーク" ? "フェーズに戻る" : "案件に戻る")
+          : undefined
+
+        return (
+          <ChildTaskModal
+            key={current.id}
+            parentProject={parent}
+            childTask={current}
+            users={users}
+            taskLabel={taskLabel}
+            open={true}
+            onOpenChange={(o) => { if (!o) { if (hasBack) goBackEdit(); else closeEditModal() } }}
+            backLabel={backLabel}
+            allProjects={parent.parent_id === null ? projects : undefined}
+          />
+        )
+      })()}
 
       {/* 子タスク削除確認モーダル */}
       {deleteConfirmTask !== null && (
