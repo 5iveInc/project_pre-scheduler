@@ -1,7 +1,7 @@
 "use client"
 
-import React, { useState, useTransition } from "react"
-import { ArchiveIcon, ArchiveRestoreIcon, GitForkIcon, Trash2Icon } from "lucide-react"
+import React, { useState, useTransition, useEffect } from "react"
+import { ArchiveIcon, ArchiveRestoreIcon, ChevronLeftIcon, GitForkIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -99,6 +99,7 @@ export function ProjectFormFields({
   parentDateRange,
   parentStakeholders,
   childTasks,
+  childTasksLabel = "フェーズ一覧",
   onChildTaskClick,
   onChildTaskDelete,
   stakeholderProjectId,
@@ -126,6 +127,7 @@ export function ProjectFormFields({
   parentDateRange?: { startDate: string | null; endDate: string | null }
   parentStakeholders?: Stakeholder[]
   childTasks?: Project[]
+  childTasksLabel?: string
   onChildTaskClick?: (task: Project) => void
   onChildTaskDelete?: (task: Project) => void
   stakeholderProjectId?: number
@@ -534,7 +536,7 @@ export function ProjectFormFields({
         </div>
         {childTasks && childTasks.length > 0 && (
           <div className="w-[30%] shrink-0 space-y-1.5">
-            <Label>フェーズ一覧</Label>
+            <Label>{childTasksLabel}</Label>
             <div className="flex flex-col gap-2 rounded-lg border border-input p-3 h-[500px] overflow-auto">
               {childTasks.map((task) => (
                 <div key={task.id} className="flex items-start gap-1 rounded-md hover:bg-muted transition-colors">
@@ -568,7 +570,9 @@ export function ProjectFormFields({
   )
 }
 
-// ── 子タスクモーダル ────────────────────────────────────────
+// ── 子/孫タスクモーダル ─────────────────────────────────────
+
+type GrandchildView = "self" | "new-work" | { editWork: Project }
 
 export function ChildTaskModal({
   parentProject,
@@ -577,6 +581,8 @@ export function ChildTaskModal({
   open,
   onOpenChange,
   taskLabel = "フェーズ",
+  backLabel,
+  allProjects,
 }: {
   parentProject: Project
   childTask?: Project | null
@@ -584,8 +590,23 @@ export function ChildTaskModal({
   open: boolean
   onOpenChange: (open: boolean) => void
   taskLabel?: string
+  backLabel?: string
+  allProjects?: Project[]
 }) {
   const [isPending, startTransition] = useTransition()
+
+  const isPhaseLevel = parentProject.parent_id === null
+  const grandchildren =
+    isPhaseLevel && childTask && allProjects
+      ? allProjects.filter((p) => p.parent_id === childTask.id)
+      : undefined
+
+  const [grandchildView, setGrandchildView] = useState<GrandchildView>("self")
+  const [confirmDeleteGrandchild, setConfirmDeleteGrandchild] = useState<Project | null>(null)
+
+  useEffect(() => {
+    if (!open) setGrandchildView("self")
+  }, [open])
 
   function handleSave(formData: FormData) {
     startTransition(async () => {
@@ -619,44 +640,137 @@ export function ChildTaskModal({
     })
   }
 
+  function handleDeleteGrandchild() {
+    if (!confirmDeleteGrandchild) return
+    const deletedId = confirmDeleteGrandchild.id
+    startTransition(async () => {
+      await deleteProjectsAction([deletedId])
+      setConfirmDeleteGrandchild(null)
+      setGrandchildView("self")
+    })
+  }
+
+  const showGrandchildCreate = isPhaseLevel && !!childTask
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-300 max-h-[95dvh] overflow-auto">
-        <DialogHeader>
-          <DialogTitle>
-            {childTask ? `${taskLabel}を編集` : `${taskLabel}を追加`}
-            <span className="ml-2 text-sm font-normal text-muted-foreground">({parentProject.name})</span>
-          </DialogTitle>
-        </DialogHeader>
-        <form key={childTask?.id ?? `child-of-${parentProject.id}`} action={handleSave} className="space-y-4">
-          <ProjectFormFields
-            users={users.filter((u) => parentProject.assignee_ids.includes(u.id))}
-            nameLabel="フェーズ名"
-            hideStatus
-            hideLinks
-            hideClientName
-            parentStakeholders={parentProject.stakeholders}
-            parentDateRange={{ startDate: parentProject.start_date, endDate: parentProject.end_date }}
-            defaultValues={childTask ? {
-              name: childTask.name,
-              assigneeIds: childTask.assignee_ids,
-              assigneeType: childTask.assignee_type,
-              stakeholderAssigneeIds: childTask.stakeholder_assignee_ids,
-              startDate: childTask.start_date,
-              endDate: childTask.end_date,
-              memo: childTask.memo,
-              volume: childTask.volume,
-              keyDates: childTask.key_dates,
-            } : undefined}
-          />
-          <DialogFooter>
-            <Button type="submit" disabled={isPending}>
-              {childTask ? "保存する" : "追加する"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <>
+      <Dialog
+        open={open && grandchildView === "self"}
+        onOpenChange={(o) => { if (!o) onOpenChange(false) }}
+      >
+        <DialogContent className="sm:max-w-300 max-h-[95dvh] overflow-auto">
+          {backLabel && (
+            <div className="-mb-2 -mt-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="gap-1 text-muted-foreground hover:text-foreground px-2"
+                onClick={() => onOpenChange(false)}
+              >
+                <ChevronLeftIcon className="size-4" />
+                {backLabel}
+              </Button>
+            </div>
+          )}
+          <DialogHeader>
+            <DialogTitle>
+              {childTask ? `${taskLabel}を編集` : `${taskLabel}を追加`}
+              <span className="ml-2 text-sm font-normal text-muted-foreground">({parentProject.name})</span>
+            </DialogTitle>
+          </DialogHeader>
+          <form key={childTask?.id ?? `child-of-${parentProject.id}`} action={handleSave} className="space-y-4">
+            <ProjectFormFields
+              users={users.filter((u) => parentProject.assignee_ids.includes(u.id))}
+              nameLabel={`${taskLabel}名`}
+              hideStatus
+              hideLinks
+              hideClientName
+              parentStakeholders={parentProject.stakeholders}
+              parentDateRange={{ startDate: parentProject.start_date, endDate: parentProject.end_date }}
+              childTasks={grandchildren}
+              childTasksLabel="ワーク一覧"
+              onChildTaskClick={(task) => setGrandchildView({ editWork: task })}
+              onChildTaskDelete={(task) => setConfirmDeleteGrandchild(task)}
+              defaultValues={childTask ? {
+                name: childTask.name,
+                assigneeIds: childTask.assignee_ids,
+                assigneeType: childTask.assignee_type,
+                stakeholderAssigneeIds: childTask.stakeholder_assignee_ids,
+                startDate: childTask.start_date,
+                endDate: childTask.end_date,
+                memo: childTask.memo,
+                volume: childTask.volume,
+                keyDates: childTask.key_dates,
+              } : undefined}
+            />
+            <DialogFooter>
+              <div className="flex gap-2">
+                {showGrandchildCreate && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={isPending}
+                    onClick={() => setGrandchildView("new-work")}
+                  >
+                    <GitForkIcon className="mr-1" />ワークを作成
+                  </Button>
+                )}
+                <Button type="submit" disabled={isPending}>
+                  {childTask ? "保存する" : "追加する"}
+                </Button>
+              </div>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ワーク新規作成モーダル */}
+      {showGrandchildCreate && grandchildView === "new-work" && (
+        <ChildTaskModal
+          parentProject={childTask!}
+          users={users}
+          open={open}
+          onOpenChange={(o) => { if (!o) setGrandchildView("self") }}
+          taskLabel="ワーク"
+          backLabel={`${taskLabel}に戻る`}
+        />
+      )}
+      {/* ワーク編集モーダル */}
+      {showGrandchildCreate && typeof grandchildView === "object" && "editWork" in grandchildView && (
+        <ChildTaskModal
+          key={grandchildView.editWork.id}
+          parentProject={childTask!}
+          childTask={grandchildView.editWork}
+          users={users}
+          open={open}
+          onOpenChange={(o) => { if (!o) setGrandchildView("self") }}
+          taskLabel="ワーク"
+          backLabel={`${taskLabel}に戻る`}
+        />
+      )}
+      {/* ワーク削除確認 */}
+      {showGrandchildCreate && confirmDeleteGrandchild !== null && (
+        <Dialog open={true} onOpenChange={(o) => { if (!o) setConfirmDeleteGrandchild(null) }}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>ワークを削除</DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground">
+              「{confirmDeleteGrandchild.name}」を削除しますか？この操作は取り消せません。
+            </p>
+            <DialogFooter className="gap-2">
+              <Button variant="outline" onClick={() => setConfirmDeleteGrandchild(null)} disabled={isPending}>
+                キャンセル
+              </Button>
+              <Button variant="destructive" onClick={handleDeleteGrandchild} disabled={isPending}>
+                削除する
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
   )
 }
 
@@ -748,7 +862,9 @@ function StakeholderSection({
   )
 }
 
-// ── 編集モーダル ────────────────────────────────────────────
+// ── 案件編集モーダル ────────────────────────────────────────
+
+type ChildView = "parent" | "new-phase" | { editPhase: Project }
 
 export function ProjectEditModal({
   project,
@@ -764,16 +880,20 @@ export function ProjectEditModal({
   onOpenChange: (open: boolean) => void
 }) {
   const [isPending, startTransition] = useTransition()
-  const [childModalOpen, setChildModalOpen] = useState(false)
-  const [editingChildTask, setEditingChildTask] = useState<Project | null>(null)
+  const [childView, setChildView] = useState<ChildView>("parent")
   const [confirmDeleteTask, setConfirmDeleteTask] = useState<Project | null>(null)
 
   const childTasks = project ? allProjects.filter((p) => p.parent_id === project.id) : []
 
+  useEffect(() => {
+    if (!open) setChildView("parent")
+  }, [open])
+
   function handleDeleteChildTask() {
     if (!confirmDeleteTask) return
+    const deletedId = confirmDeleteTask.id
     startTransition(async () => {
-      await deleteProjectsAction([confirmDeleteTask.id])
+      await deleteProjectsAction([deletedId])
       setConfirmDeleteTask(null)
     })
   }
@@ -819,106 +939,121 @@ export function ProjectEditModal({
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-300 max-h-[95dvh] overflow-auto">
-        <DialogHeader>
-          <DialogTitle>案件を編集</DialogTitle>
-        </DialogHeader>
-        {project && (
-          <form key={project.id} action={handleSave} className="space-y-4">
-            <ProjectFormFields
-              users={users}
-              childTasks={childTasks}
-              onChildTaskClick={(task) => setEditingChildTask(task)}
-              onChildTaskDelete={(task) => setConfirmDeleteTask(task)}
-              defaultValues={{
-                name: project.name,
-                status: project.status,
-                clientName: project.client_name,
-                assigneeIds: project.assignee_ids,
-                startDate: project.start_date,
-                endDate: project.end_date,
-                memo: project.memo,
-                volume: project.volume,
-                keyDates: project.key_dates,
-                links: project.links,
-              }}
-              hideClientName={project.parent_id !== null}
-              {...(project.parent_id === null && {
-                stakeholderProjectId: project.id,
-                initialStakeholders: project.stakeholders,
-              })}
-            />
-            <DialogFooter>
-              <div className="flex gap-2 justify-between w-full">
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleArchiveToggle}
-                    disabled={isPending}
-                  >
-                    {project.archived ? (
-                      <><ArchiveRestoreIcon className="mr-1" />作業中へ戻す</>
-                    ) : (
-                      <><ArchiveIcon className="mr-1" />アーカイブ</>
-                    )}
-                  </Button>
+      <Dialog open={open && childView === "parent"} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-300 max-h-[95dvh] overflow-auto">
+          <DialogHeader>
+            <DialogTitle>案件を編集</DialogTitle>
+          </DialogHeader>
+          {project && (
+            <form key={project.id} action={handleSave} className="space-y-4">
+              <ProjectFormFields
+                users={users}
+                childTasks={childTasks}
+                onChildTaskClick={(task) => setChildView({ editPhase: task })}
+                onChildTaskDelete={(task) => setConfirmDeleteTask(task)}
+                defaultValues={{
+                  name: project.name,
+                  status: project.status,
+                  clientName: project.client_name,
+                  assigneeIds: project.assignee_ids,
+                  startDate: project.start_date,
+                  endDate: project.end_date,
+                  memo: project.memo,
+                  volume: project.volume,
+                  keyDates: project.key_dates,
+                  links: project.links,
+                }}
+                hideClientName={project.parent_id !== null}
+                {...(project.parent_id === null && {
+                  stakeholderProjectId: project.id,
+                  initialStakeholders: project.stakeholders,
+                })}
+              />
+              <DialogFooter>
+                <div className="flex gap-2 justify-between w-full">
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleArchiveToggle}
+                      disabled={isPending}
+                    >
+                      {project.archived ? (
+                        <><ArchiveRestoreIcon className="mr-1" />作業中へ戻す</>
+                      ) : (
+                        <><ArchiveIcon className="mr-1" />アーカイブ</>
+                      )}
+                    </Button>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={() => setChildView("new-phase")}
+                    >
+                      <GitForkIcon className="mr-1" />フェーズを作成
+                    </Button>
+                    <Button type="submit" disabled={isPending}>
+                      保存する
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={() => setChildModalOpen(true)}
-                  >
-                    <GitForkIcon className="mr-1" />フェーズを作成
-                  </Button>
-                  <Button type="submit" disabled={isPending}>
-                    保存する
-                  </Button>
-                </div>
-              </div>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* フェーズ新規作成モーダル */}
+      {project && childView === "new-phase" && (
+        <ChildTaskModal
+          parentProject={project}
+          users={users}
+          open={open}
+          onOpenChange={(o) => { if (!o) setChildView("parent") }}
+          taskLabel="フェーズ"
+          backLabel="案件に戻る"
+          allProjects={allProjects}
+        />
+      )}
+
+      {/* フェーズ編集モーダル */}
+      {project && typeof childView === "object" && "editPhase" in childView && (
+        <ChildTaskModal
+          key={childView.editPhase.id}
+          parentProject={project}
+          childTask={childView.editPhase}
+          users={users}
+          open={open}
+          onOpenChange={(o) => { if (!o) setChildView("parent") }}
+          taskLabel="フェーズ"
+          backLabel="案件に戻る"
+          allProjects={allProjects}
+        />
+      )}
+
+      {/* フェーズ削除確認 */}
+      {confirmDeleteTask !== null && (
+        <Dialog open={true} onOpenChange={(o) => { if (!o) setConfirmDeleteTask(null) }}>
+          <DialogContent className="sm:max-w-sm">
+            <DialogHeader>
+              <DialogTitle>フェーズを削除</DialogTitle>
+            </DialogHeader>
+            <p className="text-sm text-muted-foreground">
+              「{confirmDeleteTask.name}」を削除しますか？この操作は取り消せません。
+            </p>
+            <DialogFooter className="gap-2">
+              <Button variant="outline" onClick={() => setConfirmDeleteTask(null)} disabled={isPending}>
+                キャンセル
+              </Button>
+              <Button variant="destructive" onClick={handleDeleteChildTask} disabled={isPending}>
+                削除する
+              </Button>
             </DialogFooter>
-          </form>
-        )}
-      </DialogContent>
-    </Dialog>
-    {project && (
-      <ChildTaskModal
-        parentProject={project as Project}
-        users={users}
-        open={childModalOpen}
-        onOpenChange={setChildModalOpen}
-      />
-    )}
-    {project && editingChildTask && (
-      <ChildTaskModal
-        parentProject={project as Project}
-        childTask={editingChildTask}
-        users={users}
-        open={true}
-        onOpenChange={(open) => { if (!open) setEditingChildTask(null) }}
-      />
-    )}
-    <Dialog open={confirmDeleteTask !== null} onOpenChange={(open) => { if (!open) setConfirmDeleteTask(null) }}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>フェーズを削除</DialogTitle>
-        </DialogHeader>
-        <p className="text-sm text-muted-foreground">
-          「{confirmDeleteTask?.name}」を削除しますか？この操作は取り消せません。
-        </p>
-        <DialogFooter className="gap-2">
-          <Button variant="outline" onClick={() => setConfirmDeleteTask(null)} disabled={isPending}>
-            キャンセル
-          </Button>
-          <Button variant="destructive" onClick={handleDeleteChildTask} disabled={isPending}>
-            削除する
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  </>
+          </DialogContent>
+        </Dialog>
+      )}
+    </>
   )
 }
