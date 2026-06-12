@@ -456,6 +456,20 @@ function BarHoverCardContent({ project, offDaySet, parentName }: { project: Proj
         <span className="font-semibold">担当者：</span>
         <span>{assigneeDisplay}</span>
       </div>
+      {(project.start_date || project.end_date) && (
+        <div>
+          <span className="font-semibold">期間：</span>
+          <span>
+            {project.start_date
+              ? `${parseInt(project.start_date.slice(5, 7))}/${parseInt(project.start_date.slice(8, 10))}`
+              : "?"}
+            {" ~ "}
+            {project.end_date
+              ? `${parseInt(project.end_date.slice(5, 7))}/${parseInt(project.end_date.slice(8, 10))}`
+              : "?"}
+          </span>
+        </div>
+      )}
       {totalBusinessDays !== null && (
         <div>
           <span className="font-semibold">営業日（残/計）：</span>
