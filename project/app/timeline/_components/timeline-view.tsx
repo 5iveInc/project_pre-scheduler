@@ -2752,6 +2752,7 @@ export function TimelineView({
             taskLabel={taskLabel}
             open={true}
             onOpenChange={(o) => { if (!o) { if (hasBack) goBackEdit(); else closeEditModal() } }}
+            onCloseAll={closeEditModal}
             backLabel={backLabel}
             allProjects={parent.parent_id === null ? projects : undefined}
           />

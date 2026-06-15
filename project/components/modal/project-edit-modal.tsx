@@ -580,6 +580,7 @@ export function ChildTaskModal({
   users,
   open,
   onOpenChange,
+  onCloseAll,
   taskLabel = "フェーズ",
   backLabel,
   allProjects,
@@ -589,6 +590,7 @@ export function ChildTaskModal({
   users: User[]
   open: boolean
   onOpenChange: (open: boolean) => void
+  onCloseAll?: () => void
   taskLabel?: string
   backLabel?: string
   allProjects?: Project[]
@@ -636,7 +638,8 @@ export function ChildTaskModal({
       } else {
         await addChildProjectAction(parentProject.id, formData)
       }
-      onOpenChange(false)
+      if (onCloseAll) onCloseAll()
+      else onOpenChange(false)
     })
   }
 
@@ -656,7 +659,7 @@ export function ChildTaskModal({
     <>
       <Dialog
         open={open && grandchildView === "self"}
-        onOpenChange={(o) => { if (!o) onOpenChange(false) }}
+        onOpenChange={(o) => { if (!o) { if (onCloseAll) onCloseAll(); else onOpenChange(false) } }}
       >
         <DialogContent className="sm:max-w-300 max-h-[95dvh] overflow-auto">
           {backLabel && (
@@ -732,6 +735,7 @@ export function ChildTaskModal({
           users={users}
           open={open}
           onOpenChange={(o) => { if (!o) setGrandchildView("self") }}
+          onCloseAll={onCloseAll ?? (() => onOpenChange(false))}
           taskLabel="ワーク"
           backLabel={`${taskLabel}に戻る`}
         />
@@ -745,6 +749,7 @@ export function ChildTaskModal({
           users={users}
           open={open}
           onOpenChange={(o) => { if (!o) setGrandchildView("self") }}
+          onCloseAll={onCloseAll ?? (() => onOpenChange(false))}
           taskLabel="ワーク"
           backLabel={`${taskLabel}に戻る`}
         />
@@ -1012,6 +1017,7 @@ export function ProjectEditModal({
           users={users}
           open={open}
           onOpenChange={(o) => { if (!o) setChildView("parent") }}
+          onCloseAll={() => onOpenChange(false)}
           taskLabel="フェーズ"
           backLabel="案件に戻る"
           allProjects={allProjects}
@@ -1027,6 +1033,7 @@ export function ProjectEditModal({
           users={users}
           open={open}
           onOpenChange={(o) => { if (!o) setChildView("parent") }}
+          onCloseAll={() => onOpenChange(false)}
           taskLabel="フェーズ"
           backLabel="案件に戻る"
           allProjects={allProjects}
