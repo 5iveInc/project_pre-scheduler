@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useTransition, useEffect } from "react"
+import React, { useState, useTransition } from "react"
 import { ArchiveIcon, ArchiveRestoreIcon, ChevronLeftIcon, GitForkIcon, Trash2Icon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -606,9 +606,11 @@ export function ChildTaskModal({
   const [grandchildView, setGrandchildView] = useState<GrandchildView>("self")
   const [confirmDeleteGrandchild, setConfirmDeleteGrandchild] = useState<Project | null>(null)
 
-  useEffect(() => {
+  const [previousOpen, setPreviousOpen] = useState(open)
+  if (open !== previousOpen) {
+    setPreviousOpen(open)
     if (!open) setGrandchildView("self")
-  }, [open])
+  }
 
   function handleSave(formData: FormData) {
     startTransition(async () => {
@@ -890,9 +892,11 @@ export function ProjectEditModal({
 
   const childTasks = project ? allProjects.filter((p) => p.parent_id === project.id) : []
 
-  useEffect(() => {
+  const [previousOpen, setPreviousOpen] = useState(open)
+  if (open !== previousOpen) {
+    setPreviousOpen(open)
     if (!open) setChildView("parent")
-  }, [open])
+  }
 
   function handleDeleteChildTask() {
     if (!confirmDeleteTask) return

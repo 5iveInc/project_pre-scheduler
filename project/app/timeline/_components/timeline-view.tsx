@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition, useEffect, useRef, useMemo, useCallback } from "react"
+import { useState, useTransition, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } from "react"
 import { createPortal } from "react-dom"
 import { useSearchParams } from "next/navigation"
 import type { Project, User } from "@/database/db"
@@ -601,11 +601,13 @@ function useTimelineParams(): [TimelineSearchParams, <K extends keyof TimelineSe
   const searchParams = useSearchParams()
 
   const [params, setParams] = useState<TimelineSearchParams>(() => parseTimelineParams(searchParams))
+  const [previousSearchParams, setPreviousSearchParams] = useState(searchParams)
 
   // ブラウザの戻る・進む操作など外部からの URL 変化に追従する
-  useEffect(() => {
+  if (searchParams !== previousSearchParams) {
+    setPreviousSearchParams(searchParams)
     setParams(parseTimelineParams(searchParams))
-  }, [searchParams])
+  }
 
   const setParam = useCallback(<K extends keyof TimelineSearchParams>(key: K, value: TimelineSearchParams[K]) => {
     const newParams = { ...params, [key]: value } as TimelineSearchParams
@@ -626,6 +628,24 @@ function useTimelineParams(): [TimelineSearchParams, <K extends keyof TimelineSe
 }
 
 // ── タイムラインビュー ──────────────────────────────────────
+
+const subscribeToMount = () => () => {}
+const getClientSnapshot = () => true
+const getServerSnapshot = () => false
+
+function scrollToLeft(element: HTMLDivElement | null, left: number) {
+  if (element) element.scrollLeft = left
+}
+
+function startDragIn(
+  startDrag: ReturnType<typeof useBarDrag>["startDrag"],
+  mode: Parameters<typeof startDrag>[0],
+  project: Project,
+  event: React.MouseEvent,
+) {
+  const element = event.currentTarget.closest<HTMLDivElement>("[data-timeline-scroll]")
+  if (element) startDrag(mode, project, event, element)
+}
 
 export function TimelineView({
   projects,
@@ -822,7 +842,9 @@ export function TimelineView({
     startTransition(async () => { await quickAddChildTaskAction(phase.id, phase.status, sd, toYMD(endD)) })
   }
 
-  useEffect(() => {
+  const [previousProjectsById, setPreviousProjectsById] = useState(projectsById)
+  if (projectsById !== previousProjectsById) {
+    setPreviousProjectsById(projectsById)
     setExpandedProjectIds((prev) => {
       const next = new Set(prev)
       for (const id of prev) {
@@ -839,7 +861,7 @@ export function TimelineView({
       }
       return next
     })
-  }, [projectsById])
+  }
 
   function toggleExpand(id: number) {
     setExpandedProjectIds((prev) => {
@@ -875,8 +897,7 @@ export function TimelineView({
   const [deleteConfirmTask, setDeleteConfirmTask] = useState<Project | null>(null)
   const [barHoverCard, setBarHoverCard] = useState<{ project: Project; x: number; y: number; offDaySet: Set<string>; parentName?: string } | null>(null)
   const [addOpen, setAddOpen] = useState(false)
-  const [mounted, setMounted] = useState(false)
-  useEffect(() => setMounted(true), [])
+  const mounted = useSyncExternalStore(subscribeToMount, getClientSnapshot, getServerSnapshot)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [customDates, setCustomDates] = useState<string[]>(customHolidays)
   const [userPaidLeaveMap, setUserPaidLeaveMap] = useState<Record<number, string[]>>(userPaidLeaves)
@@ -884,7 +905,7 @@ export function TimelineView({
   const [userSettingsDates, setUserSettingsDates] = useState<string[]>([])
   const [isPending, startTransition] = useTransition()
 
-  const barDrag = useBarDrag(dayWidth, start, totalDays, (id, newStart, newEnd) => {
+  const { startDrag: startBarDrag, ...barDrag } = useBarDrag(dayWidth, start, totalDays, (id, newStart, newEnd) => {
     startTransition(async () => {
       await updateProjectDatesAction(id, newStart, newEnd)
     })
@@ -1097,7 +1118,7 @@ export function TimelineView({
     })
   }, [])
 
-  const monthBarDrag = useMonthBarDrag(monthColWidth, monthViewMonths, (id, newStart, newEnd) => {
+  const { startDrag: startMonthBarDrag, ...monthBarDrag } = useMonthBarDrag(monthColWidth, monthViewMonths, (id, newStart, newEnd) => {
     startTransition(async () => {
       await updateProjectDatesAction(id, newStart, newEnd)
     })
@@ -1454,11 +1475,10 @@ export function TimelineView({
             </div>
             <div
               ref={monthViewScrollRef}
+              data-timeline-scroll
               className="overflow-x-auto flex-1"
               onScroll={(e) => {
-                if (monthViewHeaderScrollRef.current) {
-                  monthViewHeaderScrollRef.current.scrollLeft = e.currentTarget.scrollLeft
-                }
+                scrollToLeft(monthViewHeaderScrollRef.current, e.currentTarget.scrollLeft)
               }}
             >
               <div style={{ width: totalMonthWidth, minWidth: totalMonthWidth }}>
@@ -1489,13 +1509,13 @@ export function TimelineView({
                               <ContextMenuTrigger
                                 className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isThisDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                                 style={{ left: `${barInfo.leftPct}%`, width: `${barInfo.widthPct}%`, top: 10, bottom: 10, backgroundColor: barColor }}
-                                onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("move", c, e, monthViewScrollRef.current) }}
+                                onMouseDown={(e) => startDragIn(startMonthBarDrag, "move", c, e)}
                                 onMouseEnter={(e) => setBarHoverCard({ project: c, x: e.clientX, y: e.clientY, offDaySet: holidaySet, parentName })}
                                 onMouseLeave={() => setBarHoverCard(null)}
                               >
-                                <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-start", c, e, monthViewScrollRef.current) }} />
+                                <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-start", c, e)} />
                                 <span className={`px-2 text-xs font-medium truncate leading-none ${isDark ? "text-gray-800" : "text-white"}`}>{c.name}</span>
-                                <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", c, e, monthViewScrollRef.current) }} />
+                                <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-end", c, e)} />
                               </ContextMenuTrigger>
                               <ContextMenuContent>
                                 <ContextMenuItem onClick={() => openEdit(c)}>編集する</ContextMenuItem>
@@ -1543,13 +1563,13 @@ export function TimelineView({
                             <ContextMenuTrigger
                               className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isParentDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                               style={{ left: `${parentBarInfo.leftPct}%`, width: `${parentBarInfo.widthPct}%`, top: 10, bottom: 10, backgroundColor: parentBarColor }}
-                              onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("move", p, e, monthViewScrollRef.current) }}
+                              onMouseDown={(e) => startDragIn(startMonthBarDrag, "move", p, e)}
                               onMouseEnter={(e) => setBarHoverCard({ project: p, x: e.clientX, y: e.clientY, offDaySet: holidaySet })}
                               onMouseLeave={() => setBarHoverCard(null)}
                             >
-                              <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-start", p, e, monthViewScrollRef.current) }} />
+                              <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-start", p, e)} />
                               <span className="px-2 text-xs text-white font-medium truncate leading-none">{p.name}</span>
-                              <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", p, e, monthViewScrollRef.current) }} />
+                              <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-end", p, e)} />
                             </ContextMenuTrigger>
                             <ContextMenuContent>
                               <ContextMenuItem onClick={() => openEdit(p)}>編集する</ContextMenuItem>
@@ -1599,13 +1619,13 @@ export function TimelineView({
                                 <ContextMenuTrigger
                                   className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isPhaseBarDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                                   style={{ left: `${phaseBarInfo.leftPct}%`, width: `${phaseBarInfo.widthPct}%`, top: 10, bottom: 10, backgroundColor: phaseBarColor }}
-                                  onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("move", phase, e, monthViewScrollRef.current) }}
+                                  onMouseDown={(e) => startDragIn(startMonthBarDrag, "move", phase, e)}
                                   onMouseEnter={(e) => setBarHoverCard({ project: phase, x: e.clientX, y: e.clientY, offDaySet: holidaySet, parentName: p.name })}
                                   onMouseLeave={() => setBarHoverCard(null)}
                                 >
-                                  <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-start", phase, e, monthViewScrollRef.current) }} />
+                                  <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-start", phase, e)} />
                                   <span className={`px-2 text-xs font-medium truncate leading-none ${isDarkPhase ? "text-gray-800" : "text-white"}`}>{phase.name}</span>
-                                  <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", phase, e, monthViewScrollRef.current) }} />
+                                  <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-end", phase, e)} />
                                 </ContextMenuTrigger>
                                 <ContextMenuContent>
                                   <ContextMenuItem onClick={() => openEdit(phase)}>編集する</ContextMenuItem>
@@ -1636,13 +1656,13 @@ export function TimelineView({
                                     <ContextMenuTrigger
                                       className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isWorkDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                                       style={{ left: `${workBarInfo.leftPct}%`, width: `${workBarInfo.widthPct}%`, top: 10, bottom: 10, backgroundColor: workBarColor }}
-                                      onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("move", work, e, monthViewScrollRef.current) }}
+                                      onMouseDown={(e) => startDragIn(startMonthBarDrag, "move", work, e)}
                                       onMouseEnter={(e) => setBarHoverCard({ project: work, x: e.clientX, y: e.clientY, offDaySet: holidaySet, parentName: p.name })}
                                       onMouseLeave={() => setBarHoverCard(null)}
                                     >
-                                      <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-start", work, e, monthViewScrollRef.current) }} />
+                                      <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-start", work, e)} />
                                       <span className="px-2 text-xs font-medium truncate leading-none text-white">{work.name}</span>
-                                      <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", work, e, monthViewScrollRef.current) }} />
+                                      <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-end", work, e)} />
                                     </ContextMenuTrigger>
                                     <ContextMenuContent>
                                       <ContextMenuItem onClick={() => openEdit(work)}>編集する</ContextMenuItem>
@@ -1821,6 +1841,7 @@ export function TimelineView({
             {/* ── 右スクロール領域 ── */}
             <div
               ref={scrollRef}
+              data-timeline-scroll
               className="overflow-x-auto flex-1"
               onScroll={(e) => {
                 if (projectHeaderScrollRef.current) {
@@ -1867,13 +1888,13 @@ export function TimelineView({
                               <ContextMenuTrigger
                                 className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isThisDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                                 style={{ left: barLeft, width: barWidth, top: 10, bottom: 10, backgroundColor: barColor }}
-                                onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("move", c, e, scrollRef.current) }}
+                                onMouseDown={(e) => startDragIn(startBarDrag, "move", c, e)}
                                 onMouseEnter={(e) => setBarHoverCard({ project: c, x: e.clientX, y: e.clientY, offDaySet: holidaySet, parentName })}
                                 onMouseLeave={() => setBarHoverCard(null)}
                               >
-                                <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-start", c, e, scrollRef.current) }} />
+                                <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startBarDrag, "resize-start", c, e)} />
                                 <span className={`px-2 text-xs font-medium truncate leading-none ${isDark ? "text-gray-800" : "text-white"}`}>{c.name}</span>
-                                <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", c, e, scrollRef.current) }} />
+                                <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDark ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startBarDrag, "resize-end", c, e)} />
                               </ContextMenuTrigger>
                               <ContextMenuContent>
                                 <ContextMenuItem onClick={() => openEdit(c)}>編集する</ContextMenuItem>
@@ -1940,13 +1961,13 @@ export function TimelineView({
                             <ContextMenuTrigger
                               className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isParentDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                               style={{ left: parentBarLeft, width: parentBarWidth, top: 10, bottom: 10, backgroundColor: parentBarColor }}
-                              onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("move", p, e, scrollRef.current) }}
+                              onMouseDown={(e) => startDragIn(startBarDrag, "move", p, e)}
                               onMouseEnter={(e) => setBarHoverCard({ project: p, x: e.clientX, y: e.clientY, offDaySet: holidaySet })}
                               onMouseLeave={() => setBarHoverCard(null)}
                             >
-                              <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-start", p, e, scrollRef.current) }} />
+                              <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startBarDrag, "resize-start", p, e)} />
                               <span className="px-2 text-xs text-white font-medium truncate leading-none">{p.name}</span>
-                              <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", p, e, scrollRef.current) }} />
+                              <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startBarDrag, "resize-end", p, e)} />
                             </ContextMenuTrigger>
                             <ContextMenuContent>
                               <ContextMenuItem onClick={() => openEdit(p)}>編集する</ContextMenuItem>
@@ -2011,13 +2032,13 @@ export function TimelineView({
                                 <ContextMenuTrigger
                                   className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isPhaseBarDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                                   style={{ left: phaseBarLeft, width: phaseBarWidth, top: 10, bottom: 10, backgroundColor: phaseBarColor }}
-                                  onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("move", phase, e, scrollRef.current) }}
+                                  onMouseDown={(e) => startDragIn(startBarDrag, "move", phase, e)}
                                   onMouseEnter={(e) => setBarHoverCard({ project: phase, x: e.clientX, y: e.clientY, offDaySet: holidaySet, parentName: p.name })}
                                   onMouseLeave={() => setBarHoverCard(null)}
                                 >
-                                  <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-start", phase, e, scrollRef.current) }} />
+                                  <div className={`absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startBarDrag, "resize-start", phase, e)} />
                                   <span className={`px-2 text-xs font-medium truncate leading-none ${isDarkPhase ? "text-gray-800" : "text-white"}`}>{phase.name}</span>
-                                  <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", phase, e, scrollRef.current) }} />
+                                  <div className={`absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize ${isDarkPhase ? "bg-black/30" : "bg-white/60"}`} onMouseDown={(e) => startDragIn(startBarDrag, "resize-end", phase, e)} />
                                 </ContextMenuTrigger>
                                 <ContextMenuContent>
                                   <ContextMenuItem onClick={() => openEdit(phase)}>編集する</ContextMenuItem>
@@ -2057,13 +2078,13 @@ export function TimelineView({
                                     <ContextMenuTrigger
                                       className={`group absolute rounded-md transition-opacity flex items-center overflow-hidden shadow-sm ${isWorkDragging ? "opacity-80 z-10 cursor-grabbing" : "hover:opacity-80 cursor-grab"}`}
                                       style={{ left: wBarLeft, width: wBarWidth, top: 10, bottom: 10, backgroundColor: workBarColor }}
-                                      onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("move", work, e, scrollRef.current) }}
+                                      onMouseDown={(e) => startDragIn(startBarDrag, "move", work, e)}
                                       onMouseEnter={(e) => setBarHoverCard({ project: work, x: e.clientX, y: e.clientY, offDaySet: holidaySet, parentName: p.name })}
                                       onMouseLeave={() => setBarHoverCard(null)}
                                     >
-                                      <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-start", work, e, scrollRef.current) }} />
+                                      <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startBarDrag, "resize-start", work, e)} />
                                       <span className="px-2 text-xs font-medium truncate leading-none text-white">{work.name}</span>
-                                      <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!scrollRef.current) return; barDrag.startDrag("resize-end", work, e, scrollRef.current) }} />
+                                      <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startBarDrag, "resize-end", work, e)} />
                                     </ContextMenuTrigger>
                                     <ContextMenuContent>
                                       <ContextMenuItem onClick={() => openEdit(work)}>編集する</ContextMenuItem>
@@ -2296,11 +2317,10 @@ export function TimelineView({
                   </div>
                   <div
                     ref={monthViewScrollRef}
+                    data-timeline-scroll
                     className="overflow-x-auto flex-1"
                     onScroll={(e) => {
-                      if (monthViewHeaderScrollRef.current) {
-                        monthViewHeaderScrollRef.current.scrollLeft = e.currentTarget.scrollLeft
-                      }
+                      scrollToLeft(monthViewHeaderScrollRef.current, e.currentTarget.scrollLeft)
                     }}
                   >
                     <div style={{ width: totalMonthWidth, minWidth: totalMonthWidth }}>
@@ -2358,15 +2378,15 @@ export function TimelineView({
                                         height: barHeight,
                                         backgroundColor: getRootStatus(p, projectsById) === "相談中" ? "#d1d5db" : barColorForAssign(p, projectsById),
                                       }}
-                                      onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("move", p, e, monthViewScrollRef.current) }}
+                                      onMouseDown={(e) => startDragIn(startMonthBarDrag, "move", p, e)}
                                       onMouseEnter={(e) => setBarHoverCard({ project: p, x: e.clientX, y: e.clientY, offDaySet: new Set([...holidaySet, ...(userPaidLeaveMap[u.id] ?? [])]), parentName: (() => { if (p.parent_id === null) return undefined; const par = projectsById.get(p.parent_id); if (!par || par.parent_id === null) return par?.name; return projectsById.get(par.parent_id)?.name ?? par.name })() })}
                                       onMouseLeave={() => setBarHoverCard(null)}
                                     >
-                                      <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-start", p, e, monthViewScrollRef.current) }} />
+                                      <div className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-start", p, e)} />
                                       <span className="px-2 text-xs text-white font-medium truncate leading-none">
                                         {p.parent_id !== null && projectsById.get(p.parent_id) && `${projectsById.get(p.parent_id)!.name} -> `}{p.name}
                                       </span>
-                                      <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => { if (!monthViewScrollRef.current) return; monthBarDrag.startDrag("resize-end", p, e, monthViewScrollRef.current) }} />
+                                      <div className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize" onMouseDown={(e) => startDragIn(startMonthBarDrag, "resize-end", p, e)} />
                                     </ContextMenuTrigger>
                                     <ContextMenuContent>
                                       <ContextMenuItem onClick={() => openEdit(p)}>編集する</ContextMenuItem>
@@ -2512,6 +2532,7 @@ export function TimelineView({
                   {/* 右スクロール領域 */}
                   <div
                     ref={assignScrollRef}
+                    data-timeline-scroll
                     className="overflow-x-auto flex-1"
                     style={{ '--scroll-x': '0px' } as React.CSSProperties}
                     onScroll={(e) => {
@@ -2630,8 +2651,7 @@ export function TimelineView({
                                         backgroundColor: getRootStatus(p, projectsById) === "相談中" ? "#d1d5db" : barColorForAssign(p, projectsById),
                                       } as React.CSSProperties}
                                       onMouseDown={(e) => {
-                                        if (!assignScrollRef.current) return
-                                        barDrag.startDrag("move", p, e, assignScrollRef.current)
+                                        startDragIn(startBarDrag, "move", p, e)
                                       }}
                                       onMouseEnter={(e) => setBarHoverCard({ project: p, x: e.clientX, y: e.clientY, offDaySet: new Set([...holidaySet, ...(userPaidLeaveMap[u.id] ?? [])]), parentName: (() => { if (p.parent_id === null) return undefined; const par = projectsById.get(p.parent_id); if (!par || par.parent_id === null) return par?.name; return projectsById.get(par.parent_id)?.name ?? par.name })() })}
                                       onMouseLeave={() => setBarHoverCard(null)}
@@ -2639,8 +2659,7 @@ export function TimelineView({
                                       <div
                                         className="absolute left-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize"
                                         onMouseDown={(e) => {
-                                          if (!assignScrollRef.current) return
-                                          barDrag.startDrag("resize-start", p, e, assignScrollRef.current)
+                                          startDragIn(startBarDrag, "resize-start", p, e)
                                         }}
                                       />
                                       <span
@@ -2657,8 +2676,7 @@ export function TimelineView({
                                       <div
                                         className="absolute right-[3px] top-1/2 -translate-y-1/2 h-[80%] w-[3px] rounded-[999px] bg-white/60 opacity-0 group-hover:opacity-100 transition-opacity cursor-ew-resize"
                                         onMouseDown={(e) => {
-                                          if (!assignScrollRef.current) return
-                                          barDrag.startDrag("resize-end", p, e, assignScrollRef.current)
+                                          startDragIn(startBarDrag, "resize-end", p, e)
                                         }}
                                       />
                                     </ContextMenuTrigger>
